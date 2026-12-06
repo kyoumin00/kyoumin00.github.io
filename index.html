@@ -526,70 +526,104 @@
 })();
 </script>
 
-<!-- 기분 한 줄 남기기 (브라우저 localStorage에만 저장, 서버 전송 없음) -->
+<!-- 기분 한 줄 남기기 (Supabase에 저장해 방문자와 공유) -->
 <script>
 (() => {
-  const KEY = 'moodNotes';
   const input = document.getElementById('moodInput');
   const saveBtn = document.getElementById('moodSave');
   const board = document.getElementById('moodBoard');
   const msg = document.getElementById('moodMsg');
+  let busy = false;
+  input.maxLength = 500;
 
-  function load() {
-    try { return JSON.parse(localStorage.getItem(KEY)) || []; }
-    catch { return []; }
-  }
-  function save(notes) {
-    localStorage.setItem(KEY, JSON.stringify(notes));
+  function setMsg(text, kind) {
+    msg.textContent = text || '';
+    msg.className = 'vote-msg' + (kind ? ' ' + kind : '');
   }
 
-  function render() {
-    const notes = load();
+  function render(notes) {
     board.textContent = '';
-    if (notes.length === 0) {
+    if (!notes.length) {
       const p = document.createElement('p');
       p.className = 'vote-note';
       p.textContent = '아직 남긴 기분이 없어요. 첫 줄을 남겨 보세요!';
       board.appendChild(p);
       return;
     }
+
     notes.forEach(n => {
       const row = document.createElement('div');
       row.className = 'song';
       const info = document.createElement('div');
-      const t = document.createElement('div'); t.className = 't'; t.textContent = n.text;
-      const a = document.createElement('div'); a.className = 'a'; a.textContent = n.at;
+      const t = document.createElement('div');
+      t.className = 't';
+      t.textContent = n.text;
+      const a = document.createElement('div');
+      a.className = 'a';
+      a.textContent = new Intl.DateTimeFormat('ko-KR', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      }).format(new Date(n.created_at));
       info.append(t, a);
       row.appendChild(info);
       board.appendChild(row);
     });
   }
 
-  function add() {
+  async function load() {
+    board.textContent = '불러오는 중…';
+    try {
+      const response = await fetch('/api/notes', { cache: 'no-store' });
+      if (!response.ok) throw new Error('http ' + response.status);
+      const notes = await response.json();
+      if (!Array.isArray(notes)) throw new Error('bad response');
+      render(notes);
+    } catch {
+      board.textContent = '';
+      const p = document.createElement('p');
+      p.className = 'vote-note';
+      p.textContent = '공유 게시판을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.';
+      board.appendChild(p);
+    }
+  }
+
+  async function add() {
     const text = (input.value || '').trim();
-    if (text.length === 0) {
-      msg.textContent = '한 줄을 입력해 주세요.';
-      msg.className = 'vote-msg err';
+    if (!text) {
+      setMsg('한 줄을 입력해 주세요.', 'err');
       return;
     }
-    const notes = load();
-    const now = new Date();
-    const at = now.getFullYear() + '.' +
-      String(now.getMonth() + 1).padStart(2, '0') + '.' +
-      String(now.getDate()).padStart(2, '0') + ' ' +
-      String(now.getHours()).padStart(2, '0') + ':' +
-      String(now.getMinutes()).padStart(2, '0');
-    notes.unshift({ text, at });
-    save(notes);
-    input.value = '';
-    msg.textContent = '남겼어요!';
-    msg.className = 'vote-msg ok';
-    render();
+    if (busy) return;
+
+    busy = true;
+    saveBtn.disabled = true;
+    setMsg('저장 중…');
+    try {
+      const response = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (!response.ok) throw new Error('http ' + response.status);
+      input.value = '';
+      setMsg('남겼어요! 다른 방문자와 공유됩니다.', 'ok');
+      await load();
+    } catch {
+      setMsg('저장하지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } finally {
+      busy = false;
+      saveBtn.disabled = false;
+    }
   }
 
   saveBtn.addEventListener('click', add);
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-  render();
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      add();
+    }
+  });
+  load();
 })();
 </script>
 </body>
